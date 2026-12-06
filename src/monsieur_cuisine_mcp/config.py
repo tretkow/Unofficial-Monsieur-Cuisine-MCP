@@ -31,6 +31,26 @@ MC_BROWSER_PROFILE_DIR = STATE_DIR / "browser-profile"
 # Credentials are never recorded: no request or response bodies are captured.
 MC_LOGIN_DIAGNOSTICS_PATH = STATE_DIR / "last-login.log"
 
+# Optional path to a Chromium-based browser for the manual login (e.g. Brave).
+# When unset, the login uses Google Chrome, then Brave (Origin first), then
+# bundled Chromium.
+MC_BROWSER_EXECUTABLE = os.environ.get("MC_BROWSER_EXECUTABLE")
+
+# Where Brave Origin and Brave are usually installed, tried in this order when
+# Google Chrome is not available. The browser binaries come before the
+# /usr/bin launcher scripts, because those scripts add the user's everyday
+# flags and extensions (from ~/.config/brave*-flags.conf) to the login window.
+MC_BRAVE_EXECUTABLE_CANDIDATES = (
+    "/opt/brave-origin-bin/brave",
+    "/usr/bin/brave-origin",
+    "/Applications/Brave Origin.app/Contents/MacOS/Brave Origin",
+    "/opt/brave-bin/brave",
+    "/usr/bin/brave",
+    "/usr/bin/brave-browser",
+    "/opt/brave.com/brave/brave",
+    "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+)
+
 # Locale for the login browser, matching MC_LOGIN_ENTRY_URL's language.
 MC_BROWSER_LOCALE = "pl-PL"
 
