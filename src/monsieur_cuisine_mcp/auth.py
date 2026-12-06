@@ -5,6 +5,7 @@ import logging
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
@@ -12,6 +13,8 @@ from playwright.async_api import async_playwright
 from .config import (
     MC_AUTHENTICATION_SSO_DOMAIN,
     MC_AUTHENTICATION_TIMEOUT_SECONDS,
+    MC_BRAVE_EXECUTABLE_CANDIDATES,
+    MC_BROWSER_EXECUTABLE,
     MC_BROWSER_LOCALE,
     MC_BROWSER_PROFILE_DIR,
     MC_DOMAIN,
@@ -169,12 +172,38 @@ class _LoginRecorder:
         logger.info("Login diagnostics written to %s", MC_LOGIN_DIAGNOSTICS_PATH)
 
 
+def _prepare_brave_origin_profile(executable: str) -> None:
+    """Skip Brave Origin's start page in the login profile.
+
+    A new Brave Origin profile opens chrome://brave-origin-startup/ (accepting
+    the free tier) instead of a blank tab. Playwright does not count that page
+    as a tab, so the launch waits for a first page until it times out. Marking
+    the free tier as accepted in the profile's "Local State" file, as Brave
+    Origin does itself once the page is accepted, makes it open a normal tab.
+    """
+    if "origin" not in executable.lower():
+        return
+    local_state_path = MC_BROWSER_PROFILE_DIR / "Local State"
+    try:
+        state = json.loads(local_state_path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    origin = state.setdefault("brave", {}).setdefault("origin", {})
+    if origin.get("free_tier_accepted") is True:
+        return
+    origin["free_tier_accepted"] = True
+    local_state_path.write_text(json.dumps(state))
+    logger.debug("Marked the Brave Origin free tier as accepted in the login profile")
+
+
 async def _launch_login_browser(playwright, headless: bool):
     """Open the browser used for the manual login.
 
-    Prefers the real Google Chrome over Playwright's bundled Chromium: it has a
-    far more ordinary fingerprint, which matters because the Lidl SSO runs bot
-    protection. Falls back to bundled Chromium when Chrome is not installed.
+    A browser named in MC_BROWSER_EXECUTABLE is used as is, with no fallback.
+    Otherwise it prefers a real browser over Playwright's bundled Chromium, since
+    a real one has a far more ordinary fingerprint, which matters because the
+    Lidl SSO runs bot protection: Google Chrome first, then Brave Origin, then
+    Brave, and bundled Chromium only when none of them starts.
 
     Uses a persistent profile so the Lidl device id and bot-protection cookies
     carry over between attempts, and bypasses page CSP because the SSO page
@@ -190,6 +219,13 @@ async def _launch_login_browser(playwright, headless: bool):
         "locale": MC_BROWSER_LOCALE,
         "no_viewport": True,
     }
+    if MC_BROWSER_EXECUTABLE:
+        _prepare_brave_origin_profile(MC_BROWSER_EXECUTABLE)
+        context = await playwright.chromium.launch_persistent_context(
+            executable_path=MC_BROWSER_EXECUTABLE, **options
+        )
+        logger.debug("Login browser: %s", MC_BROWSER_EXECUTABLE)
+        return context, MC_BROWSER_EXECUTABLE
     try:
         context = await playwright.chromium.launch_persistent_context(
             channel="chrome", **options
@@ -197,10 +233,20 @@ async def _launch_login_browser(playwright, headless: bool):
         logger.debug("Login browser: installed Google Chrome")
         return context, "chrome"
     except PlaywrightError as exc:
-        logger.debug("Google Chrome unavailable (%s); using bundled Chromium", exc)
-        context = await playwright.chromium.launch_persistent_context(**options)
-        logger.debug("Login browser: bundled Chromium")
-        return context, "chromium"
+        logger.debug("Google Chrome unavailable (%s)", exc)
+    for brave in (p for p in MC_BRAVE_EXECUTABLE_CANDIDATES if Path(p).is_file()):
+        _prepare_brave_origin_profile(brave)
+        try:
+            context = await playwright.chromium.launch_persistent_context(
+                executable_path=brave, **options
+            )
+            logger.debug("Login browser: %s", brave)
+            return context, brave
+        except PlaywrightError as exc:
+            logger.debug("%s unavailable (%s)", brave, exc)
+    context = await playwright.chromium.launch_persistent_context(**options)
+    logger.debug("Login browser: bundled Chromium")
+    return context, "chromium"
 
 
 def _has_session_cookie(cookies: list[dict]) -> bool:

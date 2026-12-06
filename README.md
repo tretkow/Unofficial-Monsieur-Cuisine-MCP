@@ -108,8 +108,11 @@ opens. Once the session is established, the cookies are saved to
 `~/.monsieur-cuisine-mcp/storage_state.json` and reused until they expire.
 Re-run the login command whenever the session lapses.
 
-The login uses your installed **Google Chrome** when it's available (falling
-back to the bundled Chromium) and keeps its own browser profile in
+The login uses your installed **Google Chrome** when it's available, then
+**Brave Origin**, then **Brave**, falling back to the bundled Chromium. To pick
+another Chromium-based browser, point `MC_BROWSER_EXECUTABLE` at its binary,
+e.g. `MC_BROWSER_EXECUTABLE=/usr/bin/vivaldi uv run monsieur-cuisine-mcp-login`.
+The login keeps its own browser profile in
 `~/.monsieur-cuisine-mcp/browser-profile`, so repeat logins look like the same
 returning device. If a login fails, it writes a timestamped trace — navigations,
 request statuses, console errors — to `~/.monsieur-cuisine-mcp/last-login.log`.
